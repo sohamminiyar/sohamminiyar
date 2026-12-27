@@ -21,18 +21,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           USERNAME: ${{ github.repository_owner }}
 
-      - name: Display exact counts under radar chart labels
+      - name: Enhance radar labels and animate language donut percentages
         run: |
           python3 - <<'PY'
           import glob, re
 
-          pattern = re.compile(
+          # 1. Radar chart: bold title + stacked (count)
+          radar_pattern = re.compile(
               r'(<text\s+[^>]*\bx="([^"]+)"[^>]*>)'
               r'(Commit|Issue|PullReq|Review|Repo)'
               r'<title>(\d+)</title></text>'
           )
 
-          def repl(m):
+          def radar_repl(m):
               open_tag, x, label, count = m.groups()
               return (
                   f'{open_tag}<title>{count}</title>'
@@ -41,14 +42,116 @@ jobs:
                   f'</text>'
               )
 
+          # 2. Language donut: exact percentages + calm synced spotlight animation
+          donut_group_pattern = re.compile(
+              r'(<g transform="translate\(130, 130\)">)'
+              r'((?:<path [^>]*><title>[^<]+ \d+</title></path>)+)'
+              r'(</g>)'
+          )
+          slice_pattern = re.compile(
+              r'(<path\s+[^>]*?fill:\s*(#[0-9a-fA-F]{3,6});[^>]*>)'
+              r'(<title>([^<]+)\s+(\d+)</title></path>)'
+          )
+
+          def enhance_donut(svg):
+              m_group = donut_group_pattern.search(svg)
+              if not m_group:
+                  return svg, 0
+
+              g_open, g_body, g_close = m_group.groups()
+              slices = list(slice_pattern.finditer(g_body))
+              if not slices:
+                  return svg, 0
+
+              items = []
+              for sm in slices:
+                  _, color, _, lang, count_str = sm.groups()
+                  items.append((lang.strip(), int(count_str), color))
+
+              total = sum(c for _, c, _ in items)
+              if total <= 0:
+                  return svg, 0
+
+              n = len(items)
+              step_sec = 2.4
+              dur = n * step_sec
+              # Percentage window per slice
+              win = 100.0 / n
+              fade = min(4.0, win * 0.2)
+
+              # Build animated slices
+              new_body_parts = []
+              for i, sm in enumerate(slices):
+                  open_path, color, rest, lang, count_str = sm.groups()
+                  pct = (int(count_str) / total) * 100.0
+                  pct_str = f"{pct:.1f}%"
+                  new_open = open_path.replace(
+                      'class="stroke-bg"',
+                      f'class="stroke-bg donut-slice donut-s-{i}"'
+                  )
+                  new_rest = f'<title>{lang} {count_str} ({pct_str})</title></path>'
+                  new_body_parts.append(new_open + new_rest)
+
+              # Build center readout labels (cross-fading with active slice)
+              center_texts = []
+              for i, (lang, count, color) in enumerate(items):
+                  pct_str = f"{(count / total) * 100.0:.1f}%"
+                  center_texts.append(
+                      f'<g class="donut-readout donut-r-{i}">'
+                      f'<text x="0" y="-12" text-anchor="middle" dominant-baseline="middle" '
+                      f'style="font-size: 16px; font-weight: 700; fill: {color};">{lang}</text>'
+                      f'<text x="0" y="14" text-anchor="middle" dominant-baseline="middle" '
+                      f'class="fill-fg" style="font-size: 20px; font-weight: 700;">{pct_str}</text>'
+                      f'</g>'
+                  )
+
+              new_group = g_open + "".join(new_body_parts) + "".join(center_texts) + g_close
+              svg = svg[:m_group.start()] + new_group + svg[m_group.end():]
+
+              # Append exact percentage beside legend items + subtle sync class
+              for i, (lang, count, _) in enumerate(items):
+                  pct_str = f"{(count / total) * 100.0:.1f}%"
+                  leg_pat = re.compile(
+                      rf'(<text dominant-baseline="middle" x="26" y="[^"]+" class="fill-fg" font-size="[^"]+">)'
+                      rf'{re.escape(lang)}'
+                      rf'(</text>)'
+                  )
+                  svg = leg_pat.sub(
+                      rf'\1<tspan class="donut-leg donut-l-{i}">{lang}</tspan>'
+                      rf'<tspan dx="6" style="font-size: 15px; opacity: 0.7;">({pct_str})</tspan>\2',
+                      svg,
+                      count=1
+                  )
+
+              # Build CSS keyframes (works inside GitHub <img> SVGs!)
+              css_lines = [
+                  ".donut-slice { transform-origin: 0px 0px; transition: opacity 0.3s ease; }",
+                  f".donut-readout {{ opacity: 0; animation-duration: {dur:.1f}s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }}",
+                  f".donut-slice {{ animation-duration: {dur:.1f}s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }}",
+                  f".donut-leg {{ animation-duration: {dur:.1f}s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }}",
+                  f"@keyframes sliceFocus {{ 0% {{ opacity: 0.42; transform: scale(1); }} {fade:.2f}% {{ opacity: 1; transform: scale(1.06); }} {win - fade:.2f}% {{ opacity: 1; transform: scale(1.06); }} {win:.2f}% {{ opacity: 0.42; transform: scale(1); }} 100% {{ opacity: 0.42; transform: scale(1); }} }}",
+                  f"@keyframes readoutShow {{ 0% {{ opacity: 0; transform: translateY(4px); }} {fade:.2f}% {{ opacity: 1; transform: translateY(0px); }} {win - fade:.2f}% {{ opacity: 1; transform: translateY(0px); }} {win:.2f}% {{ opacity: 0; transform: translateY(-4px); }} 100% {{ opacity: 0; transform: translateY(-4px); }} }}",
+                  f"@keyframes legFocus {{ 0% {{ font-weight: 400; opacity: 0.65; }} {fade:.2f}% {{ font-weight: 700; opacity: 1; }} {win - fade:.2f}% {{ font-weight: 700; opacity: 1; }} {win:.2f}% {{ font-weight: 400; opacity: 0.65; }} 100% {{ font-weight: 400; opacity: 0.65; }} }}",
+              ]
+              for i in range(n):
+                  delay = i * step_sec
+                  css_lines.append(f".donut-s-{i} {{ animation-name: sliceFocus; animation-delay: {delay:.2f}s; opacity: 0.42; }}")
+                  css_lines.append(f".donut-r-{i} {{ animation-name: readoutShow; animation-delay: {delay:.2f}s; }}")
+                  css_lines.append(f".donut-l-{i} {{ animation-name: legFocus; animation-delay: {delay:.2f}s; }}")
+
+              style_tag = "<style>\n" + "\n".join(css_lines) + "\n</style>\n"
+              svg = svg.replace("</svg>", style_tag + "</svg>", 1)
+              return svg, n
+
           for path in glob.glob("profile-3d-contrib/*.svg"):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
-              updated, n = pattern.subn(repl, content)
-              if n:
+              updated, rn = radar_pattern.subn(radar_repl, content)
+              updated, dn = enhance_donut(updated)
+              if rn or dn:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(updated)
-                  print(f"Updated {n} labels in {path}")
+                  print(f"Updated {path}: {rn} radar labels, {dn} donut slices")
           PY
 
       - name: Commit & Push generated SVGs

@@ -21,6 +21,36 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           USERNAME: ${{ github.repository_owner }}
 
+      - name: Display exact counts under radar chart labels
+        run: |
+          python3 - <<'PY'
+          import glob, re
+
+          pattern = re.compile(
+              r'(<text\s+[^>]*\bx="([^"]+)"[^>]*>)'
+              r'(Commit|Issue|PullReq|Review|Repo)'
+              r'<title>(\d+)</title></text>'
+          )
+
+          def repl(m):
+              open_tag, x, label, count = m.groups()
+              return (
+                  f'{open_tag}<title>{count}</title>'
+                  f'<tspan x="{x}" dy="-0.45em">{label}</tspan>'
+                  f'<tspan x="{x}" dy="1.15em" style="font-size: 16px; opacity: 0.72;">{count}</tspan>'
+                  f'</text>'
+              )
+
+          for path in glob.glob("profile-3d-contrib/*.svg"):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              updated, n = pattern.subn(repl, content)
+              if n:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  print(f"Updated {n} labels in {path}")
+          PY
+
       - name: Commit & Push generated SVGs
         run: |
           git config user.name "github-actions[bot]"

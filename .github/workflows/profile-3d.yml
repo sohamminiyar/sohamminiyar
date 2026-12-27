@@ -36,8 +36,8 @@ jobs:
               open_tag, x, label, count = m.groups()
               return (
                   f'{open_tag}<title>{count}</title>'
-                  f'<tspan x="{x}" dy="-0.45em">{label}</tspan>'
-                  f'<tspan x="{x}" dy="1.15em" style="font-size: 16px; opacity: 0.72;">{count}</tspan>'
+                  f'<tspan x="{x}" dy="-0.45em" style="font-weight: 700;">{label}</tspan>'
+                  f'<tspan x="{x}" dy="1.15em" style="font-size: 16px; opacity: 0.72;">({count})</tspan>'
                   f'</text>'
               )
 
